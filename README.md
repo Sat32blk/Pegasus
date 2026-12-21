@@ -211,7 +211,7 @@ How the hub runs each kind of integration:
 
 | Source | How it runs |
 |---|---|
-| Python repo | Its own venv, with the libraries as they were on the release date (newer ones sometimes break integrations that don't pin them; if that doesn't install, the newest). Started the way its release for the remote is built (the `pyinstaller` entry in its GitHub workflow), else its Dockerfile's `CMD`, a package `__main__.py`, or `driver.py` |
+| Python repo | Its own venv, with the libraries from `requirements.txt`, or else those `pyproject.toml` lists at the versions in its `uv.lock`; without a lock, as they were on the release date (newer ones sometimes break integrations that don't pin them; if that doesn't install, the newest). If `.python-version` or `requires-python` asks for a newer Python than the image has (Python 3.14 for Jack Powell's integrations from December 2026), the hub fetches it with uv and keeps it in `/data/python`. Started the way its release for the remote is built (the `pyinstaller` entry in its GitHub workflow), else its Dockerfile's `CMD`, a package `__main__.py`, or `driver.py` |
 | Node.js repo (`package.json`) | `npm ci`, plus `npm run build` for TypeScript (the output is found wherever the build puts it) |
 | Web page that's a separate app (e.g. `ui/` with its own `package.json`) | Built with `npm run build`, like its release does |
 | .NET, Go, Rust | Not built on the hub. On an arm64 hub its release archive for the remote is used instead |

@@ -13,6 +13,10 @@ RUN apt-get update \
       build-essential libffi-dev libssl-dev \
  && rm -rf /var/lib/apt/lists/*
 
+# uv: fetches a newer Python for integrations that need one (e.g. Python 3.14 for Jack Powell's
+# integrations from December 2026); it is kept in /data/python, so it survives image updates.
+RUN pip3 install --no-cache-dir --break-system-packages uv==0.11.32 && uv --version
+
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev --no-audit --no-fund 2>/dev/null || npm install --omit=dev --no-audit --no-fund \

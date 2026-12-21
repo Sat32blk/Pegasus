@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Installer, InstallError, dockerByConfigPath, removedStdlib } from "../hub/src/installer.js";
+import { Installer, InstallError, dockerByConfigPath, removedStdlib, wantedPython } from "../hub/src/installer.js";
 import { pyinstallerEntry } from "../hub/src/buildentry.js";
 import { publicAddress } from "../hub/src/linkserver.js";
 import { compareVersions } from "../hub/src/util.js";
@@ -184,6 +184,37 @@ try {
     const gone = removedStdlib([path.join(dir, "a.py"), path.join(dir, "b.py"), path.join(dir, "pipes.py")]);
     assert.deepEqual(gone.map((g) => g.pkg).sort(), ["standard-cgi", "standard-telnetlib"]); // pipes is the repository's own
     console.log("  " + gone.map((g) => `${g.module} -> ${g.pkg}`).join(", "));
+  }
+
+  step("an application built with uv (no requirements.txt, no build system) gets its dependencies at the uv.lock versions (Integration Manager 3.4+, Plex 1.6+)");
+  {
+    const dir = repo({
+      "driver.json": DJ("app"),
+      "pyproject.toml": '[project]\nname = "uc-intg-app"\nversion = "1.0.0"\nrequires-python = ">=3.11"\ndependencies = ["six>=1.0"]\n',
+      "uv.lock": 'version = 1\n[[package]]\nname = "six"\nversion = "1.16.0"\nsource = { registry = "https://pypi.org/simple" }\n[[package]]\nname = "uc-intg-app"\nversion = "1.0.0"\nsource = { virtual = "." }\n',
+      "intg-app/driver.py": "if __name__ == '__main__':\n    pass\n",
+      "ui/package.json": JSON.stringify({ name: "ui", private: true }),
+      "dev/run.py": ""
+    });
+    const lines = [];
+    const p = await inst.prepare(dir, (l) => lines.push(l));
+    assert.equal(p.runtime, "python");
+    assert.ok(lines.some((l) => /application \(no build system\)/.test(l)), "pyproject.toml's dependencies were not used");
+    assert.ok(lines.some((l) => /versions in uv\.lock/.test(l)), "uv.lock was not used");
+    assert.ok(fs.readFileSync(path.join(dir, ".venv", "pegasus-uv-lock.txt"), "utf8").includes("six==1.16.0"));
+    assert.ok(!fs.readFileSync(path.join(dir, ".venv", "pegasus-uv-lock.txt"), "utf8").includes("uc-intg-app"), "the project itself was pinned");
+    const six = fs.readdirSync(path.join(dir, ".venv", "lib")).flatMap((v) => fs.readdirSync(path.join(dir, ".venv", "lib", v, "site-packages"))).find((f) => /^six-.*dist-info$/.test(f));
+    assert.equal(six, "six-1.16.0.dist-info");
+    console.log("  " + p.command.join(" ") + "; six 1.16.0 from uv.lock");
+  }
+
+  step("the Python version an integration asks for is read from .python-version, else requires-python (Samsung TV 1.6.4: 3.14)");
+  {
+    assert.deepEqual(wantedPython(repo({ ".python-version": "3.14\n" })), [3, 14]);
+    assert.deepEqual(wantedPython(repo({ ".python-version": "# comment\ncpython-3.12.4\n" })), [3, 12]);
+    assert.deepEqual(wantedPython(repo({ "pyproject.toml": '[project]\nrequires-python = ">=3.14"\n' })), [3, 14]);
+    assert.equal(wantedPython(repo({ "pyproject.toml": "[project]\n" })), null);
+    console.log("  ok");
   }
 
   step("release tags written v.0.8.1 sort like v0.8.1 (Onkyo)");

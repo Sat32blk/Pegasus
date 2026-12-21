@@ -3,6 +3,7 @@
 // 127.0.0.1:<port>. Frames are forwarded without parsing.
 
 import crypto from "node:crypto";
+import os from "node:os";
 import { WebSocket, WebSocketServer } from "ws";
 import { redact } from "./redact.js";
 import { NetStats } from "./netstats.js";
@@ -162,6 +163,11 @@ export class LinkServer {
       else out.push({ remote: l.remote, id: null, problem: l.registered ? "waiting for the remote" : "Bridge older than 0.2.0" });
     }
     return out;
+  }
+
+  /** The host the remote reaches this hub at (see hubHost). */
+  hubHost() {
+    return hubHost([...this.links]);
   }
 
   /**
@@ -530,6 +536,19 @@ function bridgeCpu(l) {
   const a = l.cpuFirst, b = l.cpuLast;
   if (!a || !b || b.at - a.at < 60000) return null;
   return Math.round(((b.us - a.us) / 1000 / (b.at - a.at)) * 1000) / 10;
+}
+
+/**
+ * The host (no port) the remote reaches this hub at: PEGASUS_ADDRESS, else the address a linked
+ * remote dialed, else this machine's first LAN address (right with host or macvlan networking).
+ */
+export function hubHost(links = []) {
+  const strip = (h) => String(h).replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
+  const fixed = publicAddress();
+  if (fixed) return strip(fixed);
+  for (const l of links) if (l.ready && l.host && !/^(127\.|localhost|\[::1\])/i.test(l.host)) return strip(l.host);
+  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === "IPv4" && !a.internal) return a.address;
+  return null;
 }
 
 /** The hub as the remote reaches it ("http://host:port"), for links the remote fetches itself. */

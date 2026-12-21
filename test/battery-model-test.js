@@ -101,6 +101,8 @@ try {
     assert.match(env.PEGASUS_HUB_API, /^http:\/\/127\.0\.0\.1:\d+\/api\/hubinfo$/);
     assert.ok(Number(env.PEGASUS_CPU_CORES) >= 1);
     assert.equal(env.PEGASUS_PASSWORD, undefined, "the page password leaked into an integration");
+    assert.ok(env.PEGASUS_HUB_ADDRESS && !/^127\./.test(env.PEGASUS_HUB_ADDRESS), "integrations should learn the hub's LAN address");
+    assert.equal(env.UC_INTG_MANAGER_WEBVIEW_URL, undefined, "only Integration Manager gets its web view address");
     const info = await fetch(env.PEGASUS_HUB_API).then((r) => r.json());
     assert.equal(info.runtime, "pegasus-hub");
     assert.equal(info.limits.battery, false);

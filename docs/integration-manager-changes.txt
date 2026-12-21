@@ -1,7 +1,7 @@
 Integration Manager on Pegasus Hub: recommended changes
 =======================================================
 
-Checked against uc-intg-manager main (commit 6c311f3, version 3.2.2).
+Checked against uc-intg-manager main (commit 6c311f3, version 3.2.2); section 6 against 3.5.2.
 
 Pegasus Hub runs Unfolded Circle integrations on a NAS/server and links them to the remote through
 the Pegasus Bridge (a custom integration on the remote). Every integration the hub runs gets these
@@ -113,3 +113,20 @@ detail record (GET /api/intg/drivers/<id>).
 
 "Install on Pegasus Hub" next to "Install on remote": the hub accepts
 POST /api/integrations  {"git": "<repository url>"}  (HTTP basic auth if the hub has a password).
+
+
+6. Web view entity on the hub (3.4.0+)
+--------------------------------------
+
+manager_webview_url() takes the host from UC_INTEGRATION_INTERFACE when it isn't 0.0.0.0. On the
+hub that is 127.0.0.1 (integrations listen only locally; the Bridge carries the remote's traffic),
+so the web view would point the remote at itself. Hub 0.13.0 sets UC_INTG_MANAGER_WEBVIEW_URL to
+http://<hub address>:9999/manager/remote, so nothing is needed. To make it work without that:
+
+    host = os.getenv("PEGASUS_HUB_ADDRESS") or os.getenv("UC_INTEGRATION_INTERFACE", "")...
+
+PEGASUS_HUB_ADDRESS is the address the remote reaches the hub at.
+
+Also from 3.4.0: no requirements.txt any more (pyproject.toml + uv.lock only) and Python 3.14 in
+.python-version. Hub 0.13.0 installs the pyproject dependencies at the uv.lock versions and fetches
+Python 3.14 when a project asks for it, so the hub can update Integration Manager again.

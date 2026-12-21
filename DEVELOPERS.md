@@ -24,6 +24,7 @@ The hub starts your integration with these environment variables:
 | `PEGASUS_CPU_CORES` | `4` | Processor cores on the server |
 | `PEGASUS_MEM_MB` | `15872` | Memory on the server |
 | `PEGASUS_REMOTE_ADDRESS` | `192.0.2.93` | The linked remote's address, when one is linked at start. Use it instead of `127.0.0.1` to reach the remote's own API (on the hub, `127.0.0.1` is the server) |
+| `PEGASUS_HUB_ADDRESS` | `192.0.2.11` | The address the remote reaches the hub at. Use it for any page you hand the remote (a web view entity, a link): on the hub, `127.0.0.1` and the address you bind to are the server, not something the remote can open |
 | `PEGASUS_HUB_INFO` | `/data/hubinfo.json` | A JSON file the hub keeps up to date (below) |
 | `PEGASUS_HUB_API` | `http://127.0.0.1:9600/api/hubinfo` | The same JSON, live (GET; answered without the page password when asked from the server itself) |
 
@@ -73,7 +74,7 @@ const info = onHub ? await fetch(process.env.PEGASUS_HUB_API).then((r) => r.json
 ## Good to know
 
 - **Settings** live in `UC_CONFIG_HOME` as on the remote; when an integration moves between the remote and the hub its files move with it. Saved `127.0.0.1` / `localhost` addresses under keys like `address`, `host` or `ip` are switched to the remote's address on the way to the hub, and back on the way home.
-- **Starting:** the hub runs your source the way your release build does (the `pyinstaller` entry in your GitHub workflow), else your Dockerfile's `CMD`, `__main__.py` or `driver.py`. Python libraries are installed as they were on your release date. A separate web UI (e.g. `ui/` built by `npm run build`) is built too. If your integration serves a web page on its own port, the hub page shows an **Open its page** button for it.
+- **Starting:** the hub runs your source the way your release build does (the `pyinstaller` entry in your GitHub workflow), else your Dockerfile's `CMD`, `__main__.py` or `driver.py`. Python libraries are installed from `requirements.txt`, or else the dependencies in `pyproject.toml` at the versions in your `uv.lock`, or else as they were on your release date. If `.python-version` (or `requires-python`) asks for a newer Python than the hub image has, the hub fetches that version. A separate web UI (e.g. `ui/` built by `npm run build`) is built too. If your integration serves a web page on its own port, the hub page shows an **Open its page** button for it.
 - **A container check** by `UC_CONFIG_HOME` starting with `/config` works: integrations that do this get their settings folder under `/config/<id>`.
 - **Releases:** moving to the hub installs your GitHub release tag for the installed version; moving back needs a `.tar.gz` in that release. Keep tags as `v1.2.3` (or `1.2.3`).
 - **Compatibility list:** [COMPATIBILITY.md](COMPATIBILITY.md).

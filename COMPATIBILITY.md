@@ -1,10 +1,18 @@
 # Integration compatibility
 
-Every custom integration in the Unfolded Circle integration catalog (the list the Integration Manager shows), installed the way the hub installs it (newest release from GitHub, Python 3.13 / Node.js 22 on x86_64) and started: it counts as working when it opens its port and answers the remote's first request. Checked 2026-11-04 against hub 0.9.0.
+Every custom integration in the Unfolded Circle integration catalog (the list the Integration Manager shows), installed the way the hub installs it (newest release from GitHub, on an x86_64 hub with Python 3.13 / Node.js 22) and started: it counts as working when it opens its port and answers the remote's first request. Checked 2026-12-20 against hub 0.13.0.
 
-**110 of 116 work.** 100 did before hub 0.9.0.
+**118 of 126 work.** (2026-11-04, hub 0.9.0: 110 of 116.)
 
 Setting up a device still needs the device on your network: with host networking the hub finds it like the remote does; with bridge networking enter its IP address.
+
+## Changes since November (hub 0.13.0)
+
+In December, Jack Powell's integrations (and a few others) moved to a new build: no `requirements.txt` any more (only `pyproject.toml` and `uv.lock`) and Python 3.14. Hubs before 0.13.0 can't install or update them: Integration Manager stays on 3.3.x, Plex on 1.4.x, and the update fails with "Multiple top-level packages discovered in a flat-layout". Hub 0.13.0 installs their dependencies at the `uv.lock` versions and fetches Python 3.14 for them.
+
+Needs Python 3.14 (fetched by the hub): Broadlink, Lutron, PlayStation Network, Z-Wave, Integration Manager, Demo, PowerView, Yamaha AVR, Music Assistant, JVC, Plex, Samsung TV, Channels DVR, Daikin (Jack Powell); AWOL Valerion, StormAudio (tinogo); Batocera Retro Control (fattykidd).
+
+New in the catalog, all working: Daikin, Symphony VP, Tesseract VP, Stream View, Philips Titan OS TV (Ambilight), AudioControl Hyperion Apr16, Batocera Retro Control. Also new: Denon and Marantz with HEOS (Rust, see below) and Pegasus Bridge itself (it runs on the remote).
 
 ## Not working, and why
 
@@ -16,6 +24,7 @@ Setting up a device still needs the device on your network: with host networking
 | Electrolux | .NET (as above). |
 | Remote System Monitor | .NET (as above). It also reads the remote's own system status, so it belongs on the remote anyway. |
 | Oppo/Magnetar Blu-ray Player | .NET (as above). |
+| Apple TV (Rust), Denon and Marantz with HEOS (Rust) | Rust, which the hub can't build. Their releases only have archives for the remote's processor; on an amd64 hub keep them on the remote. |
 
 ## Fixed in hub 0.9.0
 

@@ -50,10 +50,17 @@ export async function startHub({ port = PORT, dataDir = DATA, password = PASSWOR
   const sup = new Supervisor({
     store,
     log: say,
-    extraEnv: () => {
+    extraEnv: (id) => {
       const info = hubInfo();
       const r = info.remotes[0];
+      const host = link?.hubHost() || null;
+      const meta = store.get(id) || {};
+      // Integration Manager 3.4+ adds a web view entity: a page the remote opens at an address the
+      // manager works out for itself, which on the hub comes out as 127.0.0.1 (the remote itself).
+      // Point it at the hub, unless the integration's own settings say otherwise.
+      const webview = host && meta.driverId === "intg_manager_driver" && !meta.env?.UC_INTG_MANAGER_WEBVIEW_URL ? { UC_INTG_MANAGER_WEBVIEW_URL: `http://${host.includes(":") ? `[${host}]` : host}:${Number(meta.env?.UC_INTG_MANAGER_HTTP_PORT) || 9999}/manager/remote` } : {};
       return {
+        ...webview,
         PEGASUS_HUB: "1",
         PEGASUS_HUB_VERSION: String(VERSION),
         PEGASUS_HUB_INFO: infoFile,
@@ -61,7 +68,8 @@ export async function startHub({ port = PORT, dataDir = DATA, password = PASSWOR
         PEGASUS_LIMITS: "relaxed",
         PEGASUS_CPU_CORES: String(info.host.cores),
         PEGASUS_MEM_MB: String(info.host.memTotalMB),
-        ...(r?.address ? { PEGASUS_REMOTE_ADDRESS: r.address } : {})
+        ...(r?.address ? { PEGASUS_REMOTE_ADDRESS: r.address } : {}),
+        ...(host ? { PEGASUS_HUB_ADDRESS: host } : {})
       };
     }
   });

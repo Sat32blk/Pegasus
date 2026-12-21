@@ -14,6 +14,9 @@ import crypto from "node:crypto";
 import { run, walk, readJson, cleanId, latestTag, elfArch, hostArch } from "./util.js";
 import { pyinstallerEntry } from "./buildentry.js";
 
+// reads pyproject.toml / uv.lock for projects without a requirements.txt (Python has a TOML reader)
+const PYPROJECT_DEPS = new URL("./pyproject_deps.py", import.meta.url).pathname;
+
 export class InstallError extends Error {}
 
 export class Installer {
@@ -246,25 +249,91 @@ export class Installer {
     return { runtime: "node", command: entry ? ["node", entry] : ["npm", "start", "--silent"], cwd: rel(root, pkgDir) };
   }
 
+  /**
+   * Creates the virtual environment with this machine's Python 3, or, when the project asks for a
+   * newer one (Samsung TV 1.6.4 is written for Python 3.14; the hub image has 3.13), with that
+   * version fetched by uv and kept under the hub's data folder.
+   */
+  async #makeVenv(venv, projDir, root, log) {
+    const want = wantedPython(projDir, root);
+    const sys = await run("python3", ["-c", "import sys;print(sys.version_info[0], sys.version_info[1])"], { allowFail: true }).catch(() => null);
+    const have = String(sys?.out || "").trim().split(/\s+/).map(Number);
+    if (want && have.length === 2 && older(have, want)) {
+      const v = `${want[0]}.${want[1]}`;
+      const env = { UV_PYTHON_INSTALL_DIR: path.join(this.dataDir, "python"), UV_PYTHON_PREFERENCE: "only-managed", UV_NO_CONFIG: "1" };
+      const uv = await run("uv", ["--version"], { allowFail: true }).catch(() => null);
+      if (uv?.code === 0) {
+        log(`it is written for Python ${v} (this hub has ${have.join(".")}): using Python ${v}`);
+        const r = await run("uv", ["venv", "--seed", "--allow-existing", "--python", v, venv], { log, env, allowFail: true });
+        if (r?.code === 0) return;
+        log(`Python ${v} could not be set up; trying this hub's Python ${have.join(".")}`);
+      } else log(`it is written for Python ${v}, but this hub has ${have.join(".")} and no uv to fetch ${v} (update the hub image); trying anyway`);
+    }
+    await run("python3", ["-m", "venv", venv], { log });
+  }
+
   async #preparePython(root, projDir, files, log, venvPath, jsonDir, depsBefore) {
     const venv = venvPath || path.join(root, ".venv");
-    await run("python3", ["-m", "venv", venv], { log });
+    await this.#makeVenv(venv, projDir, root, log);
     const pip = path.join(venv, "bin", "pip");
     const py = path.join(venv, "bin", "python");
     await run(pip, ["install", "--no-cache-dir", "--disable-pip-version-check", "-q", "--upgrade", "pip", "wheel"], { log, allowFail: true });
-    const what = fs.existsSync(path.join(projDir, "requirements.txt")) ? ["-r", "requirements.txt"] : ["."];
+    // What to install: requirements.txt; else the project itself (pyproject.toml). A project that
+    // only lists its dependencies in pyproject.toml, with no [build-system] (an application, built
+    // with uv: Integration Manager 3.4+, Plex 1.6+, Samsung TV 1.6+), is not a package pip can
+    // build; its dependencies are installed instead, at the versions its uv.lock fixes.
+    const hasReq = fs.existsSync(path.join(projDir, "requirements.txt"));
+    let what = hasReq ? ["-r", "requirements.txt"] : ["."];
+    let depsOnly = null; // [-r file] with the dependencies of pyproject.toml
+    let pinned = null; // [-c file] with the versions of uv.lock
+    if (!hasReq && fs.existsSync(path.join(projDir, "pyproject.toml"))) {
+      const info = await pyprojectDeps(py, projDir);
+      if (info?.dependencies?.length) {
+        const req = path.join(venv, "pegasus-requirements.txt");
+        fs.writeFileSync(req, info.dependencies.join("\n") + "\n");
+        depsOnly = ["-r", req];
+        if (!info.build_system) {
+          what = depsOnly;
+          log("pyproject.toml lists the dependencies of an application (no build system): installing those");
+        }
+      }
+      if (info?.pins?.length) {
+        const c = path.join(venv, "pegasus-uv-lock.txt");
+        fs.writeFileSync(c, info.pins.join("\n") + "\n");
+        pinned = ["-c", c];
+      }
+    }
     // wheels shipped in the repository (a library that isn't on PyPI)
     const wheelDirs = [...new Set(files.filter((f) => f.endsWith(".whl") && f.startsWith(projDir)).map((f) => path.dirname(f)))];
-    const pipArgs = ["install", "--no-cache-dir", "--disable-pip-version-check", ...what, ...wheelDirs.flatMap((d) => ["--find-links", d])];
+    const base = ["install", "--no-cache-dir", "--disable-pip-version-check", ...wheelDirs.flatMap((d) => ["--find-links", d])];
+    const pipArgs = [...base, ...what];
     const before = dayAfter(depsBefore);
     let done = false;
-    if (before) {
+    // 1. the exact versions of the integration's uv.lock (what its own release build used)
+    if (pinned && what === depsOnly) {
+      log("dependencies at the versions in uv.lock");
+      const r = await run(pip, [...pipArgs, ...pinned], { cwd: projDir, log, allowFail: true });
+      done = r?.code === 0;
+      if (!done) log("that didn't work (a locked version may not install on this Python); trying without the lock");
+    }
+    // 2. as they were on the release date
+    if (!done && before) {
       log(`dependencies as of ${before.slice(0, 10)} (the release date)`);
       const r = await run(pip, [...pipArgs, "--uploaded-prior-to", before], { cwd: projDir, log, allowFail: true });
       done = r?.code === 0;
       if (!done) log("that didn't work (an old package may not build on this Python); using the newest dependencies");
     }
-    if (!done) await run(pip, pipArgs, { cwd: projDir, log });
+    // 3. the newest; a package that pip can't build falls back to its listed dependencies
+    if (!done) {
+      const r = await run(pip, pipArgs, { cwd: projDir, log, allowFail: !!(depsOnly && what !== depsOnly) });
+      done = r?.code === 0;
+      if (!done) {
+        log("the project itself can't be built here: installing the dependencies pyproject.toml lists");
+        await run(pip, [...base, ...depsOnly, ...(pinned || [])], { cwd: projDir, log, allowFail: !!pinned }).then(async (r2) => {
+          if (r2?.code !== 0) await run(pip, [...base, ...depsOnly], { cwd: projDir, log });
+        });
+      }
+    }
     // Modules Python 3.13 dropped from its standard library (the remote's builds use an older
     // Python that still has them): if the integration imports one, add its drop-in package
     const gone = removedStdlib(files.filter((x) => x.endsWith(".py") && x.startsWith(projDir) && !/[\\/](tests?|\.venv|node_modules)[\\/]/.test(x)).slice(0, 600));
@@ -488,6 +557,46 @@ function pickDriverJson(root, files) {
 }
 
 /** The file named `name` closest to the root, preferring ones at or above the driver.json folder. */
+/**
+ * The Python version a project asks for: its .python-version (what its release build uses), or
+ * the lowest version requires-python allows. [major, minor], or null.
+ */
+export function wantedPython(projDir, root) {
+  const ver = (t) => {
+    const m = /(\d+)\.(\d+)/.exec(String(t || ""));
+    return m ? [Number(m[1]), Number(m[2])] : null;
+  };
+  for (const d of [...new Set([projDir, root])]) {
+    try {
+      const first = fs.readFileSync(path.join(d, ".python-version"), "utf8").split("\n").find((l) => l.trim() && !l.trim().startsWith("#"));
+      const v = ver(first);
+      if (v) return v;
+    } catch {}
+  }
+  for (const d of [...new Set([projDir, root])]) {
+    try {
+      const t = fs.readFileSync(path.join(d, "pyproject.toml"), "utf8");
+      const m = /^\s*requires-python\s*=\s*["']([^"']*)["']/m.exec(t);
+      const low = m && />=?\s*(\d+\.\d+)/.exec(m[1]);
+      if (low) return ver(low[1]);
+    } catch {}
+  }
+  return null;
+}
+const older = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+
+/** The dependencies (and uv.lock versions) of a pyproject.toml, or null if they can't be read. */
+async function pyprojectDeps(py, projDir) {
+  const r = await run(py, ["-I", PYPROJECT_DEPS, projDir], { allowFail: true }).catch(() => null);
+  const line = String(r?.out || "").trim().split("\n").pop();
+  try {
+    const j = JSON.parse(line);
+    return { build_system: !!j.build_system, dependencies: (j.dependencies || []).map(String), pins: (j.pins || []).map(String) };
+  } catch {
+    return null;
+  }
+}
+
 /** A package.json that can be run: has an entry file or a start script (not just lint tooling). */
 function nodeRunnable(pkgDir) {
   const pkg = readJson(path.join(pkgDir, "package.json"), {});
