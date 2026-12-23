@@ -261,15 +261,25 @@ export class RemoteOps {
    * works once the instance is connected. So: wait for it, reload, select, check; stop with a clear
    * error before anything else changes. Returns the optional entities it couldn't select.
    */
-  async configureEntities(instanceId, oldInstanceId, ids, { tries = 30, wait = 2000, optional = [] } = {}) {
+  async configureEntities(instanceId, oldInstanceId, ids, { tries = 30, wait = 2000, optional = [], startupMs = 300000 } = {}) {
     const want = ids.map((x) => (x.startsWith(oldInstanceId + ".") ? x.slice(oldInstanceId.length + 1) : x));
     const opt = new Set(optional);
     let missing = want;
     let offered = null;
     let lastError = "";
-    for (let i = 0; i < tries; i++) {
+    // tries x wait (a minute) is the usual limit. An integration that is still starting (not
+    // active yet) or still adding entities gets longer, up to startupMs: some check every setting
+    // of their device before they answer, 3 s each when it doesn't respond (Sony ADCP: minutes).
+    const began = Date.now();
+    let grewAt = began;
+    let size = -1;
+    for (let i = 0; ; i++) {
       try {
         offered = new Set((await this.all(`/intg/instances/${enc(instanceId)}/entities?filter=ALL&reload=true`)).map((e) => e.entity_id));
+        if (offered.size > size) {
+          if (size >= 0) grewAt = Date.now();
+          size = offered.size;
+        }
         const toAdd = missing.filter((x) => offered.has(x));
         if (toAdd.length) await this.core.post(`/intg/instances/${enc(instanceId)}/entities`, toAdd);
         const have = new Set(await this.configuredOf(instanceId));
@@ -280,6 +290,9 @@ export class RemoteOps {
       } catch (e) {
         lastError = e.message; // e.g. "Integration is not active" while it is still connecting
       }
+      const spent = Date.now() - began;
+      const starting = !offered || Date.now() - grewAt < 15000;
+      if (i + 1 >= tries && !(starting && spent < startupMs)) break;
       await new Promise((r) => setTimeout(r, wait));
     }
     const notOffered = offered ? missing.filter((x) => !offered.has(x)) : missing;

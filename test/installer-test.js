@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Installer, InstallError, dockerByConfigPath, removedStdlib, wantedPython } from "../hub/src/installer.js";
+import { Installer, InstallError, dockerByConfigPath, removedStdlib, wantedPython, settingsInWorkingDir } from "../hub/src/installer.js";
 import { pyinstallerEntry } from "../hub/src/buildentry.js";
 import { publicAddress } from "../hub/src/linkserver.js";
 import { compareVersions } from "../hub/src/util.js";
@@ -215,6 +215,25 @@ try {
     assert.deepEqual(wantedPython(repo({ "pyproject.toml": '[project]\nrequires-python = ">=3.14"\n' })), [3, 14]);
     assert.equal(wantedPython(repo({ "pyproject.toml": "[project]\n" })), null);
     console.log("  ok");
+  }
+
+  step("settings an integration reads from the folder it runs in, outside the remote's build, are found (kennymc-c's Sony ADCP, HTTP requests)");
+  {
+    const adcp = repo({
+      "driver.json": DJ("adcp"),
+      "intg-x/driver.py": 'import os, sys\nif getattr(sys, "frozen", False) and os.getenv("INVOCATION_ID"):\n    cfg = os.environ["UC_CONFIG_HOME"] + "/config.json"\n',
+      "intg-x/config.py": 'class SetupData:\n    cfg_path: str = "config.json"\n',
+      "intg-x/setup.py": 'api.init("driver.json")\n'
+    });
+    assert.deepEqual(settingsInWorkingDir(adcp), ["config.json"]);
+    const rq = repo({
+      "intg-r/driver.py": 'import sys\nif getattr(sys, "frozen", False):\n    p = os.environ["UC_CONFIG_HOME"]\n',
+      "intg-r/config.py": '__conf = {\n    "cfg_path": "config.json",\n    "yaml_path": "custom_entities.yaml",\n}\n'
+    });
+    assert.deepEqual(settingsInWorkingDir(rq).sort(), ["config.json", "custom_entities.yaml"]);
+    // an integration that always uses its settings folder needs nothing
+    assert.deepEqual(settingsInWorkingDir(repo({ "driver.py": 'cfg = os.environ["UC_CONFIG_HOME"] + "/config.json"\n' })), []);
+    console.log("  config.json; config.json + custom_entities.yaml; none");
   }
 
   step("release tags written v.0.8.1 sort like v0.8.1 (Onkyo)");

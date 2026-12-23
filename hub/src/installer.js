@@ -99,6 +99,8 @@ export class Installer {
       r.dockerConfigPath = true;
       log("it checks for Docker by its settings folder; it gets one under /config");
     }
+    r.settingsInWorkingDir = settingsInWorkingDir(dir);
+    if (r.settingsInWorkingDir.length) log(`it keeps ${r.settingsInWorkingDir.join(", ")} in the folder it runs in (outside the remote's build): linked to its settings folder`);
     return r;
   }
 
@@ -539,6 +541,33 @@ export function dockerByConfigPath(dir) {
     }
   }
   return false;
+}
+
+/**
+ * Settings files an integration reads from the folder it runs in, because it only uses its
+ * settings folder (UC_CONFIG_HOME) in the remote's packaged build (a `sys.frozen` check); e.g.
+ * kennymc-c's Sony ADCP, Sony SDCP and HTTP requests integrations: `cfg_path = "config.json"`.
+ * On the hub, moved settings land in the settings folder, so these names get linked to it.
+ */
+export function settingsInWorkingDir(dir) {
+  const py = walk(dir, 4).filter((x) => x.endsWith(".py") && !/[\\/](\.venv|node_modules|tests?)[\\/]/.test(x)).slice(0, 600);
+  const read = (f) => {
+    try {
+      return fs.readFileSync(f, "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const texts = py.map(read);
+  if (!texts.some((t) => /UC_CONFIG_HOME/.test(t) && /getattr\(\s*sys\s*,\s*["']frozen["']/.test(t))) return [];
+  const names = new Set();
+  for (const t of texts) {
+    // a settings variable (cfg_path, yaml_path, "cfg_path": ...), not e.g. a download's file name
+    for (const m of t.matchAll(/\b\w*(?:path|cfg)\w*["']?\s*(?::\s*str\s*)?[:=]\s*["']([\w.-]+\.(?:json|ya?ml))["']/gi)) {
+      if (!/^(driver|package|manifest)\.json$/i.test(m[1])) names.add(m[1]);
+    }
+  }
+  return [...names];
 }
 
 /** A day after an ISO date (so packages published on release day count), or null. */

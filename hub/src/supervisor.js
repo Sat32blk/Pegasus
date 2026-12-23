@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { portOpen, sleep } from "./util.js";
 import { redact } from "./redact.js";
-import { dockerByConfigPath } from "./installer.js";
+import { dockerByConfigPath, settingsInWorkingDir } from "./installer.js";
 
 const LOG_LINES = 800;
 const LOG_FILE_MAX = 2 * 1024 * 1024;
@@ -134,6 +134,8 @@ export class Supervisor extends EventEmitter {
     // installed before the hub looked for this: look once
     const m0 = this.store.get(id);
     if (m0 && m0.dockerConfigPath === undefined) this.store.put({ ...m0, dockerConfigPath: dockerByConfigPath(this.store.appDir(id)) });
+    const m1 = this.store.get(id);
+    if (m1 && m1.settingsInWorkingDir === undefined) this.store.put({ ...m1, settingsInWorkingDir: settingsInWorkingDir(this.store.appDir(id)) });
     if (p.child || !p.wantRunning) return;
     this.#spawn(id, this.store.get(id));
   }
@@ -155,6 +157,32 @@ export class Supervisor extends EventEmitter {
       return;
     }
     this.note(id, `port ${meta.port} is used by another program and no free port was found nearby`);
+  }
+
+  /**
+   * An integration that reads its settings from the folder it runs in (see settingsInWorkingDir):
+   * each such file there becomes a link into its settings folder, where a move puts the remote's
+   * settings and where a move back collects them. A file it already wrote there (set up on the
+   * hub) moves into the settings folder first.
+   */
+  #linkSettings(id, cwd, configDir, names) {
+    for (const name of names) {
+      const here = path.join(cwd, name);
+      const there = path.join(configDir, name);
+      try {
+        const st = fs.lstatSync(here, { throwIfNoEntry: false });
+        if (st?.isSymbolicLink()) {
+          if (fs.readlinkSync(here) === there) continue;
+          fs.unlinkSync(here);
+        } else if (st?.isFile()) {
+          if (fs.existsSync(there)) fs.renameSync(here, `${here}.before-hub`);
+          else fs.renameSync(here, there);
+        }
+        fs.symlinkSync(there, here);
+      } catch (e) {
+        this.note(id, `could not link ${name} to its settings folder: ${e.message}`);
+      }
+    }
   }
 
   #spawn(id, meta) {
@@ -182,6 +210,7 @@ export class Supervisor extends EventEmitter {
     };
     fs.mkdirSync(env.UC_CONFIG_HOME, { recursive: true });
     fs.mkdirSync(env.UC_DATA_HOME, { recursive: true });
+    if (meta.settingsInWorkingDir?.length) this.#linkSettings(id, cwd, this.store.configDir(id), meta.settingsInWorkingDir);
     this.#set(id, "starting");
     this.note(id, `starting: ${[cmd, ...args].join(" ")} (port ${meta.port})`);
     let child;
