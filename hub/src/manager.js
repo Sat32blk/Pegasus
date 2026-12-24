@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { Installer, InstallError, nameOf } from "./installer.js";
 import { compareVersions } from "./util.js";
+import { catalogRepos } from "./catalog.js";
 
 export class Manager extends EventEmitter {
   constructor({ store, supervisor, log }) {
@@ -59,12 +60,17 @@ export class Manager extends EventEmitter {
   }
 
   /** Re-fetches a git-installed integration (newest tag, or its pinned branch) and reinstalls. */
+  /**
+   * Installs the newest release: from its repository for a git install (one installed at a fixed
+   * version follows the newest releases from then on), and for an archive install from the GitHub
+   * repository its driver.json or the catalog names (it becomes a git install).
+   */
   update(id) {
     const meta = this.store.get(id);
     if (!meta) throw new InstallError("Unknown integration");
-    if (meta.source?.type !== "git") throw new InstallError("Only integrations installed from git can update themselves; upload the new archive instead");
-    const ref = meta.source.followLatest ? "" : meta.source.ref || "";
-    return this.install({ git: meta.source.url, ref });
+    if (meta.source?.type === "git") return this.install({ git: meta.source.url, ref: meta.latest || (meta.source.followLatest ? "" : meta.source.ref || "") });
+    if (meta.source?.type === "archive" && meta.latestFrom) return this.install({ git: meta.latestFrom, ref: meta.latest || "" });
+    throw new InstallError("No GitHub repository is known for this integration; upload the new archive instead");
   }
 
   async #commit(fetched, log, opts = {}) {
@@ -165,19 +171,49 @@ export class Manager extends EventEmitter {
   }
 
   /** Looks for newer release tags of git-installed integrations. */
+  /**
+   * Newest release of every integration, shown on the page with an Update button: git installs
+   * (also those installed at a fixed version: the newer release is shown, installing it is the
+   * owner's choice), and archive installs whose driver.json home page or catalog entry names a
+   * GitHub repository (compared with the installed version).
+   */
   async checkUpdates() {
-    for (const meta of this.store.list()) {
-      if (meta.source?.type !== "git" || !meta.source.followLatest) continue;
-      const tag = await this.installer.latest(meta.source, () => {});
-      const current = meta.source.ref;
-      const latest = tag && current && compareVersions(tag, current) > 0 ? tag : null;
-      if (latest !== meta.latest) {
+    const list = this.store.list();
+    const archives = list.filter((m) => m.source?.type === "archive");
+    const repos = archives.length ? await catalogRepos(archives.map((m) => m.driverId)).catch(() => ({})) : {};
+    for (const meta of list) {
+      let latest = null;
+      let from = null;
+      try {
+        if (meta.source?.type === "git") {
+          const tag = await this.installer.latest(meta.source, () => {});
+          const current = meta.source.ref;
+          latest = tag && current && compareVersions(tag, current) > 0 ? tag : null;
+        } else if (meta.source?.type === "archive") {
+          const repo = githubUrl(meta.homePage) || githubUrl(repos[meta.driverId]);
+          const tag = repo ? await this.installer.latest({ type: "git", url: repo }, () => {}) : null;
+          if (tag && meta.version && compareVersions(tag, meta.version) > 0) {
+            latest = tag;
+            from = repo;
+          }
+        } else continue;
+      } catch {
+        continue; // GitHub not reachable now: keep what was known
+      }
+      if (latest !== (meta.latest ?? null) || from !== (meta.latestFrom ?? null)) {
         meta.latest = latest;
+        meta.latestFrom = from;
         this.store.put(meta);
         this.emit("changed");
       }
     }
   }
+}
+
+/** "https://github.com/owner/repo" from a GitHub address (home page, catalog entry), else null. */
+export function githubUrl(u) {
+  const m = /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/#?].*)?$/i.exec(String(u || ""));
+  return m ? `https://github.com/${m[1]}/${m[2]}` : null;
 }
 
 function splitArgs(s) {

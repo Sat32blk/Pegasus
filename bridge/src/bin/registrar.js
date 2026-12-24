@@ -206,6 +206,7 @@ export class Registrar {
           await core.patch(`/intg/drivers/${encodeURIComponent(h.remoteId)}`, { driver_url: url });
           this.log(`${h.remoteId}: endpoint moved to ${url}`);
         }
+        await this.#syncVersion(core, h.remoteId, existing, d);
         this.#remember(h, d);
         return null;
       }
@@ -237,6 +238,23 @@ export class Registrar {
       return id !== real && real ? `shown as ${id}: ${real} is already used on the remote` : null;
     }
     throw new Error(`no free ID on the remote (tried ${candidates.join(", ")})`);
+  }
+
+  /**
+   * Keeps the version the remote shows in step with what the hub runs. The remote learns a
+   * driver's version when it connects to it, which it only does for integrations with a configured
+   * device; for the others the registration's version stays as it was on the day it was added, and
+   * Integration Manager (which reads the remote) then offers updates that are already installed.
+   */
+  async #syncVersion(core, remoteId, existing, d) {
+    const want = String(d.version || "").slice(0, 20);
+    if (!want || !existing.version || existing.version === want) return;
+    try {
+      await core.patch(`/intg/drivers/${encodeURIComponent(remoteId)}`, { version: want });
+      this.log(`${remoteId}: version on the remote updated ${existing.version} -> ${want}`);
+    } catch (e) {
+      this.log(`${remoteId}: the remote kept version ${existing.version} (hub runs ${want}): ${e.message}`);
+    }
   }
 
   #remember(h, d) {

@@ -158,4 +158,23 @@ const realRemote = () =>
   assert.ok(!("release_date" in fb));
   ok("registration body: the fields of UC's example, from the driver's own details (hub's as fallback)");
 }
+{
+  // the hub updated an integration that has no device set up on the remote: the remote never
+  // connects to it, so its registration keeps the old version unless the Bridge updates it
+  const core = new FakeCore();
+  const { r } = make(core);
+  await r.sync([drv("lg", "lgwebos_driver", { version: "1.17.5" })], []);
+  assert.equal(core.d.get("lgwebos_driver").version, "1.17.5");
+  await r.sync([drv("lg", "lgwebos_driver", { version: "1.17.9" })], []);
+  assert.equal(core.d.get("lgwebos_driver").version, "1.17.9");
+  assert.ok(core.calls.includes("PATCH lgwebos_driver"));
+  const calls = core.calls.length;
+  await r.sync([drv("lg", "lgwebos_driver", { version: "1.17.9" })], []);
+  assert.equal(core.calls.length, calls, "an up-to-date version was sent again");
+  // a remote that refuses the change: logged, nothing else breaks
+  core.patch = async () => { throw new Error("HTTP 400"); };
+  await r.sync([drv("lg", "lgwebos_driver", { version: "1.18.0" })], []);
+  assert.equal(core.d.get("lgwebos_driver").version, "1.17.9");
+  ok("updated on the hub: the version on the remote follows (once); a refusal doesn't break the sync");
+}
 console.log(`registrar-test: ${n} checks ok`);

@@ -686,7 +686,8 @@ function row(m) {
     : `<span title="${esc(r.problem)}"><span class="wt">●</span>${esc(shortName(r.remote))} · ${esc(r.problem)}</span>`).join("");
   const u = m.usage;
   const usage = running && u ? `${u.cpu == null ? "…" : u.cpu.toFixed(1) + "% CPU"}<span class="mini"><i style="width:${Math.min(100, (u.cpu || 0) * 10)}%"></i></span><div class="sub2">${u.memMB} MB</div>` : `<span class="xx">—</span>`;
-  const upd = m.latest ? `<span class="new">${esc(m.latest)} available</span><div class="sub2"><a href="#" data-a="update" data-id="${esc(m.id)}">Update</a></div>` : m.source?.type === "git" ? `<span class="xx">Up to date</span>` : `<span class="xx">Upload a new archive</span>`;
+  const updHint = m.source?.type === "archive" ? "installs the release from GitHub; from then on it updates like any GitHub install" : m.source?.followLatest === false ? `installed at ${m.source.ref}: updating moves it to the newest release` : "";
+  const upd = m.latest ? `<span class="new">${esc(m.latest)} available</span><div class="sub2"><a href="#" data-a="update" data-id="${esc(m.id)}"${updHint ? ` title="${esc(updHint)}"` : ""}>${m.source?.type === "archive" ? "Update from GitHub" : "Update"}</a></div>` : m.source?.type === "git" ? `<span class="xx">Up to date</span>` : `<span class="xx">Upload a new archive</span>`;
   return `<tr>
     <td><div class="app">${iconOf(m)}<div style="min-width:0"><div class="aname">${esc(m.name)}</div>
       <div class="asub"><span>${esc(m.version)}</span><span>${esc(m.runtime === "python" ? "Python" : m.runtime === "node" ? "Node.js" : m.runtime)}</span><span title="${esc(src)}">${esc(src.length > 40 ? src.slice(0, 38) + "…" : src)}</span></div></div></div></td>
